@@ -44,3 +44,7 @@ management:
 
 server:
   port: ${SERVER_PORT:8080}
+
+industryiq:
+  storage:
+    documents-location: ${DOCUMENT_STORAGE_PATH:./storage/documents}
