@@ -48,3 +48,7 @@ server:
 industryiq:
   storage:
     documents-location: ${DOCUMENT_STORAGE_PATH:./storage/documents}
+
+  chunking:
+    chunk-size: ${CHUNK_SIZE:1000}
+    chunk-overlap: ${CHUNK_OVERLAP:200}

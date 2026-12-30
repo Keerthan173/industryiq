@@ -1,14 +1,13 @@
-
 package com.industryiq.document.service;
 
 import com.industryiq.common.exception.DuplicateDocumentException;
 import com.industryiq.common.exception.ResourceNotFoundException;
 import com.industryiq.document.dto.DocumentResponse;
 import com.industryiq.document.dto.DocumentUploadRequest;
-import com.industryiq.document.entity.Document;
-import com.industryiq.document.entity.DocumentProcessingStatus;
+import com.industryiq.document.entity.*;
+import com.industryiq.document.repository.DocumentChunkRepository;
 import com.industryiq.document.repository.DocumentRepository;
-import com.industryiq.equipment.entity.Equipment;
+import com.industryiq.document.repository.DocumentRevisionRepository;
 import com.industryiq.equipment.repository.EquipmentRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +39,8 @@ class DocumentServiceTest {
     private DocumentRepository documentRepository;
     private EquipmentRepository equipmentRepository;
     private DocumentService documentService;
+    private DocumentRevisionRepository documentRevisionRepository;
+    private DocumentChunkRepository documentChunkRepository;
 
     @TempDir
     Path temporaryDirectory;
@@ -47,11 +48,17 @@ class DocumentServiceTest {
     @BeforeEach
     void setUp() {
         documentRepository = mock(DocumentRepository.class);
+        documentRevisionRepository = mock(DocumentRevisionRepository.class);
+        documentChunkRepository = mock(DocumentChunkRepository.class);
         equipmentRepository = mock(EquipmentRepository.class);
 
         documentService = new DocumentService(
                 documentRepository,
+                documentRevisionRepository,
+                documentChunkRepository,
                 equipmentRepository,
+                new PdfTextExtractionService(),
+                new TextChunkingService(1000, 200),
                 temporaryDirectory.toString()
         );
     }
@@ -59,6 +66,7 @@ class DocumentServiceTest {
     @Test
     void uploadDocumentSuccessfully() throws IOException {
 
+        // 1. Create a valid sample PDF.
         byte[] pdfBytes = createValidPdf();
 
         MockMultipartFile file = new MockMultipartFile(
@@ -68,6 +76,7 @@ class DocumentServiceTest {
                 pdfBytes
         );
 
+        // 2. Prepare upload request.
         DocumentUploadRequest request = new DocumentUploadRequest(
                 null,
                 "Industrial Pump Manual",
@@ -76,32 +85,78 @@ class DocumentServiceTest {
                 "SIMOTICS"
         );
 
-        when(documentRepository.existsBySha256(any())).thenReturn(false);
+        // 3. Mock duplicate check.
+        when(documentRepository.existsBySha256(any()))
+                .thenReturn(false);
 
+        // 4. Mock document persistence.
         when(documentRepository.save(any(Document.class)))
                 .thenAnswer(invocation -> {
                     Document document = invocation.getArgument(0);
 
-                    // Simulate the ID and timestamp generated during database persistence.
+                    // Simulate database-generated values.
                     document.setId(UUID.randomUUID());
                     document.setUploadedAt(java.time.Instant.now());
 
                     return document;
                 });
 
+        // 5. Mock revision persistence.
+        when(documentRevisionRepository.save(any(DocumentRevision.class)))
+                .thenAnswer(invocation -> {
+                    DocumentRevision revision = invocation.getArgument(0);
+
+                    revision.setId(UUID.randomUUID());
+                    revision.setCreatedAt(java.time.Instant.now());
+
+                    return revision;
+                });
+
+        // 6. Execute document upload.
         DocumentResponse response =
                 documentService.uploadDocument(file, request);
 
+        // 7. Verify document response.
         assertNotNull(response.id());
         assertEquals("Industrial Pump Manual", response.title());
         assertEquals("MANUAL", response.documentType());
         assertEquals("Siemens", response.manufacturer());
         assertEquals("SIMOTICS", response.equipmentModel());
-        assertEquals(DocumentProcessingStatus.UPLOADED,
-                response.processingStatus());
+        assertEquals(
+                DocumentProcessingStatus.UPLOADED,
+                response.processingStatus()
+        );
 
-        verify(documentRepository).save(any(Document.class));
+        // 8. Verify first revision was created.
+        verify(documentRevisionRepository).save(
+                argThat(revision ->
+                        revision.getRevision().equals("REV-001")
+                                && revision.getRevisionStatus()
+                                == DocumentRevisionStatus.CURRENT
+                )
+        );
 
+        // 9. Verify chunks were saved.
+        verify(documentChunkRepository).saveAll(
+                argThat(chunks -> {
+                    if (chunks == null || !chunks.iterator().hasNext()) {
+                        return false;
+                    }
+
+                    DocumentChunk chunk = chunks.iterator().next();
+
+                    return chunk.getDocument() != null
+                            && chunk.getPageStart() == 1
+                            && chunk.getPageEnd() == 1
+                            && chunk.getChunkIndex() == 0
+                            && "FIXED_SIZE".equals(chunk.getChunkingStrategy())
+                            && chunk.getContent().contains(
+                            "Industrial Pump Manual"
+                    );
+                })
+        );
+
+        // 10. Verify the original PDF was saved.
         ArgumentCaptor<Document> captor =
                 ArgumentCaptor.forClass(Document.class);
 
@@ -109,9 +164,13 @@ class DocumentServiceTest {
 
         Document savedDocument = captor.getValue();
 
-        assertTrue(Files.exists(
-                temporaryDirectory.resolve(savedDocument.getStorageKey())
-        ));
+        assertTrue(
+                Files.exists(
+                        temporaryDirectory.resolve(
+                                savedDocument.getStorageKey()
+                        )
+                )
+        );
     }
 
     @Test
