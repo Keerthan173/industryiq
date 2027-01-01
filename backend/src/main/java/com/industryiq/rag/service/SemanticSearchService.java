@@ -46,4 +46,31 @@ public class SemanticSearchService {
                 documentType
         );
     }
+
+
+
+    public List<SemanticSearchRepository.HybridSearchResult> hybridSearch(
+            String question,
+            int topK,
+            UUID equipmentId,
+            UUID documentId,
+            String documentType) {
+
+        if (question == null || question.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Search question cannot be empty.");
+        }
+
+        List<Double> queryEmbedding =
+                embeddingService.generateEmbedding(question);
+
+        return semanticSearchRepository.hybridSearch(
+                queryEmbedding,
+                question,
+                topK,
+                equipmentId,
+                documentId,
+                documentType
+        );
+    }
 }

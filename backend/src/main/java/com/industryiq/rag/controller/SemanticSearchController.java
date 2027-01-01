@@ -43,6 +43,25 @@ public class SemanticSearchController {
         );
     }
 
+
+    @PostMapping("/hybrid")
+    public HybridSearchResponse hybridSearch(
+            @Valid @RequestBody SemanticSearchRequest request) {
+
+        int topK = request.topK() == null ? 5 : request.topK();
+
+        List<SemanticSearchRepository.HybridSearchResult> results =
+                semanticSearchService.hybridSearch(
+                        request.question(),
+                        topK,
+                        request.equipmentId(),
+                        request.documentId(),
+                        request.documentType()
+                );
+
+        return new HybridSearchResponse(request.question(), results);
+    }
+
     public record SemanticSearchRequest(
             @NotBlank(message = "Question cannot be empty")
             String question,
@@ -61,5 +80,10 @@ public class SemanticSearchController {
     public record SemanticSearchResponse(
             String question,
             List<SemanticSearchRepository.SearchResult> results
+    ) {}
+
+    public record HybridSearchResponse(
+            String question,
+            List<SemanticSearchRepository.HybridSearchResult> results
     ) {}
 }
