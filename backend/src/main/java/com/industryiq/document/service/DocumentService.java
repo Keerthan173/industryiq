@@ -1,4 +1,3 @@
-
 package com.industryiq.document.service;
 
 import com.industryiq.common.exception.DuplicateDocumentException;
@@ -10,11 +9,13 @@ import com.industryiq.document.entity.DocumentChunk;
 import com.industryiq.document.entity.DocumentProcessingStatus;
 import com.industryiq.document.entity.DocumentRevision;
 import com.industryiq.document.entity.DocumentRevisionStatus;
+import com.industryiq.document.repository.DocumentChunkEmbeddingRepository;
 import com.industryiq.document.repository.DocumentChunkRepository;
 import com.industryiq.document.repository.DocumentRepository;
 import com.industryiq.document.repository.DocumentRevisionRepository;
 import com.industryiq.equipment.entity.Equipment;
 import com.industryiq.equipment.repository.EquipmentRepository;
+import com.industryiq.rag.service.EmbeddingService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,26 +40,38 @@ public class DocumentService {
     private final DocumentRepository documentRepository;
     private final DocumentRevisionRepository documentRevisionRepository;
     private final DocumentChunkRepository documentChunkRepository;
+    private final DocumentChunkEmbeddingRepository embeddingRepository;
     private final EquipmentRepository equipmentRepository;
     private final PdfTextExtractionService pdfTextExtractionService;
     private final TextChunkingService textChunkingService;
+    private final EmbeddingService embeddingService;
+    private final String embeddingModelName;
     private final Path storageLocation;
 
     public DocumentService(
             DocumentRepository documentRepository,
             DocumentRevisionRepository documentRevisionRepository,
             DocumentChunkRepository documentChunkRepository,
+            DocumentChunkEmbeddingRepository embeddingRepository,
             EquipmentRepository equipmentRepository,
             PdfTextExtractionService pdfTextExtractionService,
             TextChunkingService textChunkingService,
-            @Value("${industryiq.storage.documents-location}") String storageLocation) {
+            EmbeddingService embeddingService,
+            @Value("${spring.ai.ollama.embedding.options.model:nomic-embed-text}")
+            String embeddingModelName,
+            @Value("${industryiq.storage.documents-location}")
+            String storageLocation) {
 
         this.documentRepository = documentRepository;
         this.documentRevisionRepository = documentRevisionRepository;
         this.documentChunkRepository = documentChunkRepository;
+        this.embeddingRepository = embeddingRepository;
         this.equipmentRepository = equipmentRepository;
         this.pdfTextExtractionService = pdfTextExtractionService;
         this.textChunkingService = textChunkingService;
+        this.embeddingService = embeddingService;
+        this.embeddingModelName = embeddingModelName;
+
         this.storageLocation = Path.of(storageLocation)
                 .toAbsolutePath()
                 .normalize();
@@ -191,16 +204,33 @@ public class DocumentService {
                 documentChunks.add(chunk);
             }
 
-            // 13. Persist all chunks in PostgreSQL.
+            // 13. Save chunks and generate their embeddings.
             if (!documentChunks.isEmpty()) {
-                documentChunkRepository.saveAll(documentChunks);
+
+                List<DocumentChunk> savedChunks =
+                        documentChunkRepository.saveAllAndFlush(documentChunks);
+
+                for (DocumentChunk chunk : savedChunks) {
+
+                    // Generate a vector from the chunk's text.
+                    List<Double> embedding =
+                            embeddingService.generateEmbedding(
+                                    chunk.getContent());
+
+                    // Store the vector in PostgreSQL.
+                    embeddingRepository.updateEmbedding(
+                            chunk.getId(),
+                            embedding,
+                            embeddingModelName
+                    );
+                }
             }
 
             return mapToResponse(savedDocument);
 
         } catch (RuntimeException exception) {
 
-            // Remove the PDF if database processing fails.
+            // Remove the PDF if processing fails.
             try {
                 Files.deleteIfExists(destination);
             } catch (IOException cleanupException) {
