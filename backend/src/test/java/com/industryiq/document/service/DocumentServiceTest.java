@@ -141,7 +141,7 @@ class DocumentServiceTest {
         assertEquals("SIMOTICS", response.equipmentModel());
 
         assertEquals(
-                DocumentProcessingStatus.UPLOADED,
+                DocumentProcessingStatus.COMPLETED,
                 response.processingStatus()
         );
 

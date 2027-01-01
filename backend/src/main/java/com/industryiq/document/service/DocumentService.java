@@ -226,6 +226,11 @@ public class DocumentService {
                 }
             }
 
+            // 14. Mark document processing as completed.
+            savedDocument.setProcessingStatus(
+                    DocumentProcessingStatus.COMPLETED
+            );
+
             return mapToResponse(savedDocument);
 
         } catch (RuntimeException exception) {
@@ -240,6 +245,8 @@ public class DocumentService {
             throw exception;
         }
     }
+
+
 
     private String calculateSha256(byte[] fileBytes) {
 
